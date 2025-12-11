@@ -1,0 +1,54 @@
+#include <Arduino.h>
+#include <ESP32Servo.h>   // Librería para servos en ESP32
+
+// --- Pines ---
+const int servoPin = 22;
+const int trigPin  = 5;
+const int echoPin  = 18;
+
+// --- Objetos ---z
+Servo myServo;
+
+// --- Variables ---
+long duration;
+float distance;
+
+void setup() {
+  Serial.begin(115200);
+
+  // Configuración del servo
+  myServo.attach(servoPin);
+  myServo.write(90); // Posición inicial
+
+  // Configuración del ultrasónico
+  pinMode(trigPin, OUTPUT);
+  pinMode(echoPin, INPUT);
+
+  Serial.println("Iniciando depuración con PlatformIO...");
+}
+
+void loop() {
+  // --- Mover el servo ---
+  for (int pos = 0; pos <= 180; pos += 45) {
+    myServo.write(pos);
+    Serial.print("Servo en posición: ");
+    Serial.println(pos);
+    delay(500);
+
+    // --- Medir distancia ---
+    digitalWrite(trigPin, LOW);
+    delayMicroseconds(2);
+    digitalWrite(trigPin, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(trigPin, LOW);
+
+    duration = pulseIn(echoPin, HIGH);
+    distance = (duration * 0.0343) / 2; // cm
+
+    Serial.print("Distancia: ");
+    Serial.print(distance);
+    Serial.println(" cm");
+  }
+
+  delay(1000);
+}

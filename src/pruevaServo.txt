@@ -1,0 +1,107 @@
+/**
+ * PRUEBA SERVO - Alimentación desde ESP32
+ * Movimientos LENTOS para reducir consumo
+ */
+
+#include <Arduino.h>
+#include <ESP32Servo.h>
+
+#define PIN_SERVO 18
+
+Servo miServo;
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+  
+  Serial.println("\n╔═════════════════════════════════╗");
+  Serial.println("║  PRUEBA SERVO (bajo consumo)    ║");
+  Serial.println("╚═════════════════════════════════╝\n");
+  
+  Serial.println("⚠️  CONEXIÓN:");
+  Serial.println("   • Cable ROJO    → Pin 5V ESP32");
+  Serial.println("   • Cable MARRÓN  → GND ESP32");
+  Serial.println("   • Cable NARANJA → GPIO 23\n");
+  
+  Serial.println("Inicializando servo...");
+  
+  int canal = miServo.attach(PIN_SERVO, 544, 2400);
+  
+  if (canal >= 0) {
+    Serial.printf("✅ Servo en canal PWM %d\n", canal);
+    Serial.println("\n🔍 OBSERVA EL SERVO:");
+    Serial.println("   Debe moverse MUY LENTO\n");
+  } else {
+    Serial.println("❌ Error inicializando");
+  }
+  
+  // Posición inicial
+  miServo.write(90);
+  Serial.println("Posición inicial: 90°\n");
+  
+  delay(3000);
+}
+
+void loop() {
+  Serial.println("\n════════════════════════════════");
+  Serial.println("   PRUEBA DE MOVIMIENTO");
+  Serial.println("════════════════════════════════\n");
+  
+  // Movimiento 1: 90° → 0° (MUY LENTO)
+  Serial.println("📍 Moviendo de 90° a 0°...");
+  for (int pos = 90; pos >= 0; pos -= 5) {
+    miServo.write(pos);
+    Serial.printf("   → %d°", pos);
+    
+    // Verificar si el ESP32 se resetea
+    if (pos % 15 == 0) {
+      Serial.print(" ✓");
+    }
+    Serial.println();
+    
+    delay(1000); // 1 segundo por paso (MUY LENTO)
+  }
+  
+  Serial.println("\n⏸️  Pausa 2s en 0°...\n");
+  delay(2000);
+  
+  // Movimiento 2: 0° → 180° (MUY LENTO)
+  Serial.println("📍 Moviendo de 0° a 180°...");
+  for (int pos = 0; pos <= 180; pos += 5) {
+    miServo.write(pos);
+    Serial.printf("   → %d°", pos);
+    
+    if (pos % 15 == 0) {
+      Serial.print(" ✓");
+    }
+    Serial.println();
+    
+    delay(1000);
+  }
+  
+  Serial.println("\n⏸️  Pausa 2s en 180°...\n");
+  delay(2000);
+  
+  // Movimiento 3: 180° → 90° (centro)
+  Serial.println("📍 Regresando a 90°...");
+  for (int pos = 180; pos >= 90; pos -= 5) {
+    miServo.write(pos);
+    Serial.printf("   → %d°", pos);
+    
+    if (pos % 15 == 0) {
+      Serial.print(" ✓");
+    }
+    Serial.println();
+    
+    delay(1000);
+  }
+  
+  Serial.println("\n✅ Ciclo completado");
+  Serial.println("\n💡 ¿QUÉ OBSERVASTE?");
+  Serial.println("   A) Servo se movió bien → ✅ Funciona");
+  Serial.println("   B) Servo vibra/no se mueve → ⚠️ Falta voltaje");
+  Serial.println("   C) ESP32 se resetea → ❌ Demasiado consumo");
+  
+  Serial.println("\n🔄 Repitiendo en 5 segundos...\n");
+  delay(5000);
+}
