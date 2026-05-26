@@ -27,7 +27,7 @@
 #define MQTT_THINGSPEAK_USERNAME   "Og03MDYWGSAtJBwHIA8WODk"
 #define MQTT_THINGSPEAK_PASSWORD   "2XnNpDAJzND+43q7DyWPzHVK"
 
-// TOPICS PARA PUBLICAR DATOS DE SENSORES
+// TOPICS PARA PUBLICAR DATOS DE SENSORES Y ESTADO
 #define MQTT_TOPIC_PUERTA          "casa_inteligente/puerta"
 #define MQTT_TOPIC_LAMPARA_SALA    "casa_inteligente/luz_sala"
 #define MQTT_TOPIC_MOTORES         "casa_inteligente/motores"
@@ -35,12 +35,14 @@
 #define MQTT_TOPIC_SENSOR_LUZ      "casa_inteligente/sensor/luz"
 #define MQTT_TOPIC_SENSOR_ULTRA    "casa_inteligente/sensor/ultrasonico"
 #define MQTT_TOPIC_ESTADO_GENERAL  "casa_inteligente/estado"
+#define MQTT_TOPIC_ESTADO_MOTOR    "casa_inteligente/estado/motor"
 #define MQTT_TOPIC_JSON            "casa_inteligente/json"
 
 // TOPICS PARA RECIBIR COMANDOS DE CONTROL MANUAL
 #define MQTT_TOPIC_SUBSCRIBE_LED_SALA      "casa_inteligente/comandos/led_sala"
 #define MQTT_TOPIC_SUBSCRIBE_PUERTA        "casa_inteligente/comandos/puerta"
 #define MQTT_TOPIC_SUBSCRIBE_VENTILADOR_1  "casa_inteligente/comandos/ventilador_1"
+#define MQTT_TOPIC_SUBSCRIBE_MOTOR_MODO    "casa_inteligente/comandos/motor_modo"
 
 // ===============================================================
 //                       BROKER MQTT PERSONALIZADO
@@ -124,15 +126,23 @@
 //                      MOTORES L298N
 // ===============================================================
 
-#define MOTOR_VELOCIDAD_MAX       100
-#define MOTOR_VELOCIDAD_MIN        80
+#define MOTOR_VELOCIDAD_MIN        90
+#define MOTOR_VELOCIDAD_BAJA      110
+#define MOTOR_VELOCIDAD_MEDIA     180
+#define MOTOR_VELOCIDAD_ALTA      255
+#define MOTOR_VELOCIDAD_MAX       255
 
 #define MOTOR_ADELANTE  true
 #define MOTOR_ATRAS     false
 
 // Umbrales de temperatura para control automático
-#define TEMP_ACTIVACION_MOTOR   30.0   // °C - Activar ventilador
-#define TEMP_DESACTIVACION      28.0   // °C - Apagar ventilador
+#define TEMP_MOTOR_APAGADO_MAX   23.0f
+#define TEMP_MOTOR_BAJO_MAX      25.0f
+#define TEMP_MOTOR_MEDIO_MAX     28.0f
+
+// Compatibilidad con versiones anteriores del firmware
+#define TEMP_ACTIVACION_MOTOR    TEMP_MOTOR_MEDIO_MAX
+#define TEMP_DESACTIVACION       TEMP_MOTOR_BAJO_MAX
 
 #define MOTOR_TIEMPO_MAX_FWD   8000
 #define MOTOR_TIEMPO_MAX_REV   3000

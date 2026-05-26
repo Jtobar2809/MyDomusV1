@@ -51,6 +51,13 @@ WiFiClientSecure wifiClient;
 PubSubClient mqtt(wifiClient);
 Servo servoPuerta;
 
+enum MotorNivel {
+  MOTOR_NIVEL_APAGADO = 0,
+  MOTOR_NIVEL_BAJO,
+  MOTOR_NIVEL_MEDIO,
+  MOTOR_NIVEL_RAPIDO
+};
+
 // =======================================================
 // VARIABLES SISTEMA
 // =======================================================
@@ -72,6 +79,9 @@ unsigned long lastServoMove = 0;
 
 // CONTROL AUTOMÁTICO DE MOTOR POR TEMPERATURA
 bool motorTemperaturaActivo = false;
+bool motorModoAutomatico = true;
+MotorNivel motorNivelActual = MOTOR_NIVEL_APAGADO;
+int motorVelocidadActual = 0;
 
 // CONTROL AUTOMÁTICO DE LED POR LUZ - MEJORADO
 bool ledAutoActivo = true;
@@ -107,9 +117,18 @@ void actualizarServo();
 
 void controlarPuerta();
 void controlarMotorTemperatura();
+MotorNivel calcularNivelMotorPorTemperatura(float temp);
+MotorNivel clasificarNivelMotorPorVelocidad(int velocidad);
+const char* obtenerTextoNivelMotor(MotorNivel nivel);
+const char* obtenerTextoModoMotor();
+void aplicarNivelMotor(MotorNivel nivel);
+void aplicarVelocidadMotor(int velocidad, bool sentido);
+void procesarComandoMotor(String msg);
+void procesarModoMotor(String msg);
 
 void mqttReconectar();
 void publicarMQTT();
+void publicarEstadoMotorMQTT();
 void publicarThingSpeak();
 void reportarEstadoSistema();
 String generarJSON();
@@ -441,10 +460,93 @@ void detenerMotores() {
   ledcWrite(MOTOR_CH2B, 0);
 }
 
+MotorNivel calcularNivelMotorPorTemperatura(float temp) {
+  if (temp < TEMP_MOTOR_APAGADO_MAX) return MOTOR_NIVEL_APAGADO;
+  if (temp < TEMP_MOTOR_BAJO_MAX) return MOTOR_NIVEL_BAJO;
+  if (temp < TEMP_MOTOR_MEDIO_MAX) return MOTOR_NIVEL_MEDIO;
+  return MOTOR_NIVEL_RAPIDO;
+}
+
+MotorNivel clasificarNivelMotorPorVelocidad(int velocidad) {
+  velocidad = constrain(abs(velocidad), 0, MOTOR_VELOCIDAD_MAX);
+  if (velocidad == 0) return MOTOR_NIVEL_APAGADO;
+  if (velocidad <= ((MOTOR_VELOCIDAD_BAJA + MOTOR_VELOCIDAD_MEDIA) / 2)) {
+    return MOTOR_NIVEL_BAJO;
+  }
+  if (velocidad < ((MOTOR_VELOCIDAD_MEDIA + MOTOR_VELOCIDAD_ALTA) / 2)) {
+    return MOTOR_NIVEL_MEDIO;
+  }
+  return MOTOR_NIVEL_RAPIDO;
+}
+
+const char* obtenerTextoNivelMotor(MotorNivel nivel) {
+  switch (nivel) {
+    case MOTOR_NIVEL_BAJO: return "BAJO";
+    case MOTOR_NIVEL_MEDIO: return "MEDIO";
+    case MOTOR_NIVEL_RAPIDO: return "RAPIDO";
+    default: return "APAGADO";
+  }
+}
+
+const char* obtenerTextoModoMotor() {
+  return motorModoAutomatico ? "AUTOMATICO" : "MANUAL";
+}
+
+void aplicarNivelMotor(MotorNivel nivel) {
+  int velocidad = 0;
+
+  switch (nivel) {
+    case MOTOR_NIVEL_BAJO:
+      velocidad = MOTOR_VELOCIDAD_BAJA;
+      break;
+    case MOTOR_NIVEL_MEDIO:
+      velocidad = MOTOR_VELOCIDAD_MEDIA;
+      break;
+    case MOTOR_NIVEL_RAPIDO:
+      velocidad = MOTOR_VELOCIDAD_ALTA;
+      break;
+    default:
+      velocidad = 0;
+      break;
+  }
+
+  if (velocidad == 0) detenerMotores();
+  else motor1(velocidad, MOTOR_ADELANTE);
+
+  motorNivelActual = nivel;
+  motorVelocidadActual = velocidad;
+  motorTemperaturaActivo = (velocidad > 0);
+}
+
+void aplicarVelocidadMotor(int velocidad, bool sentido) {
+  velocidad = constrain(abs(velocidad), 0, MOTOR_VELOCIDAD_MAX);
+
+  if (velocidad == 0) detenerMotores();
+  else motor1(velocidad, sentido);
+
+  motorVelocidadActual = velocidad;
+  motorNivelActual = clasificarNivelMotorPorVelocidad(velocidad);
+  motorTemperaturaActivo = (velocidad > 0);
+}
+
 // =======================================================
 // MOTOR CONTROLADO POR TEMPERATURA
 // =======================================================
 void controlarMotorTemperatura() {
+  if (!motorModoAutomatico) return;
+
+  MotorNivel nuevoNivel = calcularNivelMotorPorTemperatura(temperatura);
+  if (nuevoNivel == motorNivelActual) return;
+
+  aplicarNivelMotor(nuevoNivel);
+
+  Serial.println("â”‚ âš™ï¸  Control termico actualizado                      â”‚");
+  Serial.printf("â”‚    Temperatura: %.1f C -> %s (%d/255)\n",
+                temperatura,
+                obtenerTextoNivelMotor(motorNivelActual),
+                motorVelocidadActual);
+  return;
+
   static unsigned long lastDebug = 0;
   static unsigned long tiempoActivacion = 0;
   
@@ -492,12 +594,76 @@ void mqttReconectar() {
     mqtt.subscribe(MQTT_TOPIC_SUBSCRIBE_LED_SALA);
     mqtt.subscribe(MQTT_TOPIC_SUBSCRIBE_PUERTA);
     mqtt.subscribe(MQTT_TOPIC_SUBSCRIBE_VENTILADOR_1);
+    mqtt.subscribe(MQTT_TOPIC_SUBSCRIBE_MOTOR_MODO);
     // también suscribir wildcard para monitoreo completo
     mqtt.subscribe("casa_inteligente/#");
   } else {
     Serial.print("│ ✗ MQTT: fallo conexión, rc=");
     Serial.println(mqtt.state());
   }
+}
+
+void procesarModoMotor(String msg) {
+  msg.trim();
+  msg.toUpperCase();
+
+  if (msg == "AUTO" || msg == "AUTOMATICO") {
+    motorModoAutomatico = true;
+    motorNivelActual = MOTOR_NIVEL_APAGADO;
+    controlarMotorTemperatura();
+    Serial.println("â”‚ âš™ï¸  Motor en modo AUTOMATICO                         â”‚");
+    return;
+  }
+
+  if (msg == "MANUAL") {
+    motorModoAutomatico = false;
+    Serial.println("â”‚ âš™ï¸  Motor en modo MANUAL                             â”‚");
+  }
+}
+
+void procesarComandoMotor(String msg) {
+  msg.trim();
+  msg.toUpperCase();
+
+  if (msg == "AUTO" || msg == "AUTOMATICO") {
+    procesarModoMotor("AUTO");
+    return;
+  }
+
+  motorModoAutomatico = false;
+
+  if (msg == "STOP" || msg == "OFF" || msg == "0") {
+    aplicarNivelMotor(MOTOR_NIVEL_APAGADO);
+    Serial.println("â”‚ âš™ï¸  Motor detenido en modo MANUAL                    â”‚");
+    return;
+  }
+
+  if (msg == "LOW" || msg == "BAJO") {
+    aplicarNivelMotor(MOTOR_NIVEL_BAJO);
+    Serial.println("â”‚ âš™ï¸  Motor manual en nivel BAJO                       â”‚");
+    return;
+  }
+
+  if (msg == "MEDIUM" || msg == "MEDIO") {
+    aplicarNivelMotor(MOTOR_NIVEL_MEDIO);
+    Serial.println("â”‚ âš™ï¸  Motor manual en nivel MEDIO                      â”‚");
+    return;
+  }
+
+  if (msg == "HIGH" || msg == "RAPIDO" || msg == "FAST" || msg == "START") {
+    aplicarNivelMotor(MOTOR_NIVEL_RAPIDO);
+    Serial.println("â”‚ âš™ï¸  Motor manual en nivel RAPIDO                     â”‚");
+    return;
+  }
+
+  int velocidad = msg.toInt();
+  if (velocidad != 0) {
+    aplicarVelocidadMotor(velocidad, velocidad > 0 ? MOTOR_ADELANTE : MOTOR_ATRAS);
+    Serial.printf("â”‚ âš™ï¸  Motor manual a velocidad %d/255\n", motorVelocidadActual);
+    return;
+  }
+
+  Serial.println("â”‚ âš ï¸  Comando de motor no reconocido                    â”‚");
 }
 
 // Callback para mensajes MQTT entrantes
@@ -510,6 +676,17 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   Serial.print(topic);
   Serial.print("]: ");
   Serial.println(msg);
+
+  if (strcmp(topic, MQTT_TOPIC_SUBSCRIBE_MOTOR_MODO) == 0) {
+    procesarModoMotor(msg);
+    return;
+  }
+
+  if (strcmp(topic, MQTT_TOPIC_MOTORES) == 0 ||
+      strcmp(topic, MQTT_TOPIC_SUBSCRIBE_VENTILADOR_1) == 0) {
+    procesarComandoMotor(msg);
+    return;
+  }
 
   // Lógica para topics específicos
   if (strcmp(topic, MQTT_TOPIC_LAMPARA_SALA) == 0) {
@@ -558,7 +735,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
 
   if (strcmp(topic, MQTT_TOPIC_JSON) == 0) {
     // Intentar parsear JSON para comandos múltiples
-    StaticJsonDocument<256> doc;
+    StaticJsonDocument<384> doc;
     DeserializationError err = deserializeJson(doc, msg);
     if (err) {
       Serial.println("│ ⚠️ JSON inválido en MQTT_JSON                         │");
@@ -576,8 +753,16 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       if (ps == "CLOSE") moverServo(SERVO_ANGULO_CERRADO);
     }
     if (doc.containsKey("motor")) {
-      int mv = doc["motor"];
-      if (mv == 0) detenerMotores(); else motor1(constrain(abs(mv),0,255), mv>0);
+      if (doc["motor"].is<const char*>()) {
+        procesarComandoMotor(String((const char*)doc["motor"]));
+      } else {
+        int mv = doc["motor"];
+        motorModoAutomatico = false;
+        aplicarVelocidadMotor(mv, mv >= 0 ? MOTOR_ADELANTE : MOTOR_ATRAS);
+      }
+    }
+    if (doc.containsKey("modo_motor")) {
+      procesarModoMotor(String((const char*)doc["modo_motor"]));
     }
     return;
   }
@@ -651,6 +836,26 @@ void publicarMQTT() {
   
   snprintf(buffer, sizeof(buffer), "%ld", distancia);
   mqtt.publish(MQTT_TOPIC_SENSOR_ULTRA, buffer);
+
+  publicarEstadoMotorMQTT();
+
+  String estadoGeneral = generarJSON();
+  mqtt.publish(MQTT_TOPIC_ESTADO_GENERAL, estadoGeneral.c_str());
+}
+
+void publicarEstadoMotorMQTT() {
+  if (!mqtt.connected()) return;
+
+  StaticJsonDocument<256> doc;
+  doc["modo"] = obtenerTextoModoMotor();
+  doc["nivel"] = obtenerTextoNivelMotor(motorNivelActual);
+  doc["velocidad"] = motorVelocidadActual;
+  doc["activo"] = motorTemperaturaActivo;
+  doc["temperatura"] = temperatura;
+
+  char payload[256];
+  serializeJson(doc, payload, sizeof(payload));
+  mqtt.publish(MQTT_TOPIC_ESTADO_MOTOR, payload);
 }
 
 // =======================================================
@@ -668,7 +873,7 @@ void enviarFlask() {
   String url = "http://" + String(FLASK_SERVER_HOST) + ":" + String(FLASK_SERVER_PORT) + String(FLASK_ENDPOINT);
   
   // Crear JSON con los datos
-  StaticJsonDocument<512> doc;
+  StaticJsonDocument<768> doc;
   doc["timestamp"] = millis();
   doc["temperatura"] = temperatura;
   doc["humedad"] = humedad;
@@ -676,7 +881,10 @@ void enviarFlask() {
   doc["distancia"] = distancia;
   doc["puerta"] = puertaAbierta ? "abierta" : "cerrada";
   doc["led_intensidad"] = intensidadActual;
-  doc["motor_activo"] = motorTemperaturaActivo ? "activo" : "inactivo";
+  doc["motor_activo"] = motorTemperaturaActivo;
+  doc["motor_modo"] = obtenerTextoModoMotor();
+  doc["motor_nivel"] = obtenerTextoNivelMotor(motorNivelActual);
+  doc["motor_velocidad"] = motorVelocidadActual;
   doc["mqtt"] = mqtt.connected() ? "conectado" : "desconectado";
   doc["wifi_rssi"] = WiFi.RSSI();
   
@@ -725,7 +933,7 @@ void publicarThingSpeak() {
   ThingSpeak.setField(TS_FIELD_DISTANCIA, distancia);
   ThingSpeak.setField(TS_FIELD_PUERTA, puertaAbierta ? 1 : 0);
   ThingSpeak.setField(TS_FIELD_LED_SALA, intensidadActual);
-  ThingSpeak.setField(TS_FIELD_MOTOR, motorTemperaturaActivo ? 1 : 0);
+  ThingSpeak.setField(TS_FIELD_MOTOR, motorVelocidadActual);
   
   int resultado = ThingSpeak.writeFields(THINGSPEAK_CHANNEL_ID, THINGSPEAK_WRITE_API_KEY);
   
@@ -760,6 +968,10 @@ void reportarEstadoSistema() {
                 intensidadActual > 50 ? "MED" : "OFF");
   Serial.printf("║ ⚙️  Motor Temp:   %-30s   ║\n", 
                 motorTemperaturaActivo ? "ACTIVO" : "INACTIVO");
+  Serial.printf("â•‘ âš™ï¸  Nivel/Modo:   %s | %s | %3d/255              â•‘\n",
+                obtenerTextoModoMotor(),
+                obtenerTextoNivelMotor(motorNivelActual),
+                motorVelocidadActual);
   
   Serial.println("╠══════════════════════════════════════════════════════╣");
   
@@ -791,7 +1003,10 @@ String generarJSON() {
   json += "  \"actuadores\": {\n";
   json += "    \"puerta\": \"" + String(puertaAbierta ? "abierta" : "cerrada") + "\",\n";
   json += "    \"led_intensidad\": " + String(intensidadActual) + ",\n";
-  json += "    \"motor_temperatura\": " + String(motorTemperaturaActivo ? "true" : "false") + "\n";
+  json += "    \"motor_activo\": " + String(motorTemperaturaActivo ? "true" : "false") + ",\n";
+  json += "    \"motor_modo\": \"" + String(obtenerTextoModoMotor()) + "\",\n";
+  json += "    \"motor_nivel\": \"" + String(obtenerTextoNivelMotor(motorNivelActual)) + "\",\n";
+  json += "    \"motor_velocidad\": " + String(motorVelocidadActual) + "\n";
   json += "  },\n";
   json += "  \"conectividad\": {\n";
   json += "    \"wifi\": " + String(WiFi.status() == WL_CONNECTED ? "true" : "false") + ",\n";

@@ -1,11 +1,33 @@
+Directorio reservado para pruebas del proyecto MyDomusV1 con PlatformIO Test Runner.
 
-This directory is intended for PlatformIO Test Runner and project tests.
+Estado actual:
 
-Unit Testing is a software testing method by which individual units of
-source code, sets of one or more MCU program modules together with associated
-control data, usage procedures, and operating procedures, are tested to
-determine whether they are fit for use. Unit testing finds problems early
-in the development cycle.
+- No hay pruebas unitarias automatizadas implementadas en esta carpeta.
+- La validacion del sistema hoy se hace principalmente con:
+  - monitor serial del ESP32
+  - pruebas fisicas del montaje
+  - telemetria MQTT
+  - servidor Flask local
 
-More information about PlatformIO Unit Testing:
+Pruebas manuales recomendadas:
+
+1. Verificar arranque, WiFi y MQTT por monitor serial.
+2. Confirmar lectura estable de DHT11, LDR y SRF05.
+3. Probar apertura y cierre de la puerta con el servo.
+4. Probar encendido automatico del LED segun la luz.
+5. Probar activacion del motor segun temperatura.
+6. Validar envio de datos a Flask y ThingSpeak.
+7. Enviar comandos MQTT y verificar la respuesta del sistema.
+
+Si mas adelante quieres agregar pruebas automatizadas:
+
+- crea archivos `test_*.cpp` en esta carpeta
+- ejecuta:
+
+```powershell
+python -m platformio test
+```
+
+Referencia:
+
 - https://docs.platformio.org/en/latest/advanced/unit-testing/index.html

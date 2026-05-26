@@ -1,176 +1,231 @@
 #!/usr/bin/env python3
 """
-Script de prueba MQTT para proyecto domótica ESP32
-Permite recibir datos de sensores y enviar comandos
+Cliente MQTT de prueba para MyDomusV1.
+
+Monitorea los topics del firmware actual y permite enviar comandos manuales
+al ESP32 usando el broker configurado por defecto en include/config.h.
 """
 
-import paho.mqtt.client as mqtt
+from __future__ import annotations
+
 import json
-import time
+import os
+import ssl
 import sys
 
-# Configuración
-BROKER = "broker.hivemq.com"
-PORT = 1883
-TOPIC_SENSORES = "domotica/sensores"
-TOPIC_COMANDOS = "domotica/comandos"
+import paho.mqtt.client as mqtt
 
-def on_connect(client, userdata, flags, rc):
-    """Callback cuando se conecta al broker"""
-    if rc == 0:
-        print("✅ Conectado al broker MQTT")
-        # Suscribirse a los topics
-        client.subscribe(TOPIC_SENSORES)
-        client.subscribe(TOPIC_COMANDOS)
-        print(f"👂 Suscrito a: {TOPIC_SENSORES}")
-        print(f"👂 Suscrito a: {TOPIC_COMANDOS}")
-    else:
-        print(f"❌ Error de conexión. Código: {rc}")
 
-def on_message(client, userdata, msg):
-    """Callback cuando llega un mensaje"""
-    print(f"\n{'='*50}")
-    print(f"📨 MENSAJE RECIBIDO:")
-    print(f"   Topic: {msg.topic}")
-    print(f"   Mensaje:")
-    
+BROKER = os.getenv("MYDOMUS_MQTT_HOST", "ffd0a24d.ala.eu-central-1.emqxsl.com")
+PORT = int(os.getenv("MYDOMUS_MQTT_PORT", "8883"))
+USERNAME = os.getenv("MYDOMUS_MQTT_USERNAME", "kedinv")
+PASSWORD = os.getenv("MYDOMUS_MQTT_PASSWORD", "123456")
+CLIENT_ID = os.getenv("MYDOMUS_MQTT_CLIENT_ID", "mydomus_test_client")
+USE_TLS = os.getenv("MYDOMUS_MQTT_TLS", "1") == "1"
+TLS_INSECURE = os.getenv("MYDOMUS_MQTT_TLS_INSECURE", "1") == "1"
+
+TOPIC_SENSOR_DHT = "casa_inteligente/sensor/dht"
+TOPIC_SENSOR_LUZ = "casa_inteligente/sensor/luz"
+TOPIC_SENSOR_ULTRA = "casa_inteligente/sensor/ultrasonico"
+TOPIC_ESTADO_GENERAL = "casa_inteligente/estado"
+TOPIC_ESTADO_MOTOR = "casa_inteligente/estado/motor"
+TOPIC_LED = "casa_inteligente/comandos/led_sala"
+TOPIC_PUERTA = "casa_inteligente/comandos/puerta"
+TOPIC_VENTILADOR = "casa_inteligente/comandos/ventilador_1"
+TOPIC_MOTOR_MODO = "casa_inteligente/comandos/motor_modo"
+TOPIC_JSON = "casa_inteligente/json"
+TOPIC_MONITOR = "casa_inteligente/#"
+
+
+def print_header() -> None:
+    print("=" * 60)
+    print("MYDOMUSV1 - CLIENTE MQTT DE PRUEBA")
+    print("=" * 60)
+    print(f"Broker: {BROKER}:{PORT}")
+    print(f"TLS: {'ON' if USE_TLS else 'OFF'}")
+    print(f"Monitor: {TOPIC_MONITOR}")
+    print("=" * 60)
+
+
+def decode_payload(payload: bytes) -> str:
+    return payload.decode("utf-8", errors="replace")
+
+
+def pretty_print_message(topic: str, payload_text: str) -> None:
+    print("\n" + "-" * 60)
+    print(f"Topic: {topic}")
+
     try:
-        # Intentar parsear como JSON
-        data = json.loads(msg.payload.decode())
-        print(json.dumps(data, indent=2, ensure_ascii=False))
-        
-        # Mostrar datos de sensores de forma legible
-        if msg.topic == TOPIC_SENSORES:
-            print(f"\n📊 DATOS DE SENSORES:")
-            if 'temperatura' in data:
-                print(f"   🌡️  Temperatura: {data['temperatura']}°C")
-            if 'humedad' in data:
-                print(f"   💧 Humedad: {data['humedad']}%")
-            if 'distancia' in data:
-                print(f"   📏 Distancia: {data['distancia']} cm")
-            if 'luz_exterior' in data:
-                print(f"   💡 Luz exterior: {data['luz_exterior']}")
-            if 'luz_interior' in data:
-                print(f"   💡 Luz interior: {data['luz_interior']}")
-                
+        data = json.loads(payload_text)
     except json.JSONDecodeError:
-        # Si no es JSON, mostrar como texto
-        print(f"   {msg.payload.decode()}")
+        print(f"Payload: {payload_text}")
+        return
 
-def on_publish(client, userdata, mid):
-    """Callback cuando se publica un mensaje"""
-    print(f"✅ Mensaje publicado (ID: {mid})")
+    print("Payload JSON:")
+    print(json.dumps(data, indent=2, ensure_ascii=False))
 
-def enviar_comando(client, comando):
-    """Enviar comando al ESP32"""
-    mensaje_json = json.dumps(comando)
-    result = client.publish(TOPIC_COMANDOS, mensaje_json)
-    return result
+    if topic == TOPIC_SENSOR_DHT:
+        temp = data.get("temp")
+        hum = data.get("hum")
+        if temp is not None or hum is not None:
+            print(f"Resumen: temperatura={temp} C, humedad={hum} %")
 
-def main():
-    """Función principal"""
-    print("🚀 INICIANDO CLIENTE MQTT DE PRUEBA")
-    print("="*50)
-    
-    # Crear cliente
-    client = mqtt.Client()
-    
-    # Configurar callbacks
+
+def on_connect(client: mqtt.Client, userdata, flags, reason_code, properties=None) -> None:
+    if int(reason_code) == 0:
+        print("Conexion MQTT exitosa.")
+        client.subscribe(TOPIC_MONITOR)
+        print(f"Suscrito a {TOPIC_MONITOR}")
+    else:
+        print(f"Error de conexion MQTT. Codigo: {reason_code}")
+
+
+def on_message(client: mqtt.Client, userdata, msg: mqtt.MQTTMessage) -> None:
+    payload_text = decode_payload(msg.payload)
+    pretty_print_message(msg.topic, payload_text)
+
+
+def on_publish(client: mqtt.Client, userdata, mid: int) -> None:
+    print(f"Publicado correctamente. MID={mid}")
+
+
+def build_client() -> mqtt.Client:
+    client = mqtt.Client(client_id=CLIENT_ID, protocol=mqtt.MQTTv311)
+    client.username_pw_set(USERNAME, PASSWORD)
+
+    if USE_TLS:
+        client.tls_set(cert_reqs=ssl.CERT_NONE if TLS_INSECURE else ssl.CERT_REQUIRED)
+        client.tls_insecure_set(TLS_INSECURE)
+
     client.on_connect = on_connect
     client.on_message = on_message
     client.on_publish = on_publish
-    
-    # Conectar al broker
-    print(f"🔗 Conectando a {BROKER}:{PORT}...")
-    try:
-        client.connect(BROKER, PORT, 60)
-    except Exception as e:
-        print(f"❌ Error conectando: {e}")
-        sys.exit(1)
-    
-    # Iniciar loop en segundo plano
-    client.loop_start()
-    
-    # Menú interactivo
+    return client
+
+
+def publish_and_report(client: mqtt.Client, topic: str, payload: str) -> None:
+    result = client.publish(topic, payload)
+    if result.rc != mqtt.MQTT_ERR_SUCCESS:
+        print(f"No se pudo publicar en {topic}. Codigo={result.rc}")
+    else:
+        print(f"Enviado a {topic}: {payload}")
+
+
+def ask(prompt: str) -> str:
+    return input(prompt).strip()
+
+
+def menu() -> None:
+    print("\nOpciones:")
+    print("1. Encender LED sala")
+    print("2. Apagar LED sala")
+    print("3. Fijar intensidad LED sala")
+    print("4. Abrir puerta")
+    print("5. Cerrar puerta")
+    print("6. Motor en BAJO")
+    print("7. Motor en MEDIO")
+    print("8. Motor en RAPIDO")
+    print("9. Motor con velocidad manual")
+    print("10. Detener motor")
+    print("11. Motor en modo AUTOMATICO")
+    print("12. Motor en modo MANUAL")
+    print("13. Enviar comando JSON")
+    print("14. Publicar en topic personalizado")
+    print("15. Mostrar topics soportados")
+    print("16. Salir")
+
+
+def show_topics() -> None:
+    print("\nTopics de sensores:")
+    print(f"- {TOPIC_SENSOR_DHT}")
+    print(f"- {TOPIC_SENSOR_LUZ}")
+    print(f"- {TOPIC_SENSOR_ULTRA}")
+    print(f"- {TOPIC_ESTADO_GENERAL}")
+    print(f"- {TOPIC_ESTADO_MOTOR}")
+    print("\nTopics de comando:")
+    print(f"- {TOPIC_LED}")
+    print(f"- {TOPIC_PUERTA}")
+    print(f"- {TOPIC_VENTILADOR}")
+    print(f"- {TOPIC_MOTOR_MODO}")
+    print(f"- {TOPIC_JSON}")
+
+
+def interactive_loop(client: mqtt.Client) -> None:
     while True:
-        print(f"\n{'='*50}")
-        print("🎮 MENÚ DE COMANDOS - Elige una opción:")
-        print("1. Encender LED exterior")
-        print("2. Apagar LED exterior")
-        print("3. Encender LED temperatura")
-        print("4. Apagar LED temperatura")
-        print("5. Enviar comando personalizado")
-        print("6. Salir")
-        
+        menu()
+        option = ask("\nSelecciona una opcion: ")
+
+        if option == "1":
+            publish_and_report(client, TOPIC_LED, "ON")
+        elif option == "2":
+            publish_and_report(client, TOPIC_LED, "OFF")
+        elif option == "3":
+            value = ask("Intensidad 0-255: ")
+            publish_and_report(client, TOPIC_LED, value)
+        elif option == "4":
+            publish_and_report(client, TOPIC_PUERTA, "OPEN")
+        elif option == "5":
+            publish_and_report(client, TOPIC_PUERTA, "CLOSE")
+        elif option == "6":
+            publish_and_report(client, TOPIC_VENTILADOR, "BAJO")
+        elif option == "7":
+            publish_and_report(client, TOPIC_VENTILADOR, "MEDIO")
+        elif option == "8":
+            publish_and_report(client, TOPIC_VENTILADOR, "RAPIDO")
+        elif option == "9":
+            value = ask("Velocidad 1-255: ")
+            publish_and_report(client, TOPIC_VENTILADOR, value)
+        elif option == "10":
+            publish_and_report(client, TOPIC_VENTILADOR, "STOP")
+        elif option == "11":
+            publish_and_report(client, TOPIC_MOTOR_MODO, "AUTO")
+        elif option == "12":
+            publish_and_report(client, TOPIC_MOTOR_MODO, "MANUAL")
+        elif option == "13":
+            print('Ejemplo: {"led":255,"puerta":"OPEN","motor":"MEDIO","modo_motor":"AUTO"}')
+            payload = ask("JSON: ")
+            try:
+                json.loads(payload)
+            except json.JSONDecodeError as exc:
+                print(f"JSON invalido: {exc}")
+                continue
+            publish_and_report(client, TOPIC_JSON, payload)
+        elif option == "14":
+            topic = ask("Topic: ")
+            payload = ask("Payload: ")
+            publish_and_report(client, topic, payload)
+        elif option == "15":
+            show_topics()
+        elif option == "16":
+            print("Cerrando cliente MQTT.")
+            return
+        else:
+            print("Opcion no valida.")
+
+
+def main() -> int:
+    print_header()
+    client = build_client()
+
+    try:
+        print("Conectando...")
+        client.connect(BROKER, PORT, keepalive=60)
+        client.loop_start()
+        interactive_loop(client)
+    except KeyboardInterrupt:
+        print("\nInterrupcion recibida. Cerrando.")
+    except Exception as exc:
+        print(f"Fallo el cliente MQTT: {exc}")
+        return 1
+    finally:
         try:
-            opcion = input("\nSelecciona opción (1-6): ").strip()
-            
-            if opcion == "1":
-                comando = {"led_exterior": True, "mensaje": "Encendiendo luz exterior"}
-                enviar_comando(client, comando)
-                print("💡 Comando: ENCENDER LED exterior")
-                
-            elif opcion == "2":
-                comando = {"led_exterior": False, "mensaje": "Apagando luz exterior"}
-                enviar_comando(client, comando)
-                print("💡 Comando: APAGAR LED exterior")
-                
-            elif opcion == "3":
-                comando = {"led_temperatura": True, "mensaje": "Encendiendo indicador temperatura"}
-                enviar_comando(client, comando)
-                print("🔴 Comando: ENCENDER LED temperatura")
-                
-            elif opcion == "4":
-                comando = {"led_temperatura": False, "mensaje": "Apagando indicador temperatura"}
-                enviar_comando(client, comando)
-                print("🔴 Comando: APAGAR LED temperatura")
-                
-            elif opcion == "5":
-                print("\n📝 Comando personalizado:")
-                led_ext = input("LED exterior (1=Encender, 0=Apagar, enter=no cambiar): ")
-                led_temp = input("LED temperatura (1=Encender, 0=Apagar, enter=no cambiar): ")
-                mensaje = input("Mensaje (opcional): ")
-                
-                comando = {}
-                if led_ext == "1":
-                    comando["led_exterior"] = True
-                elif led_ext == "0":
-                    comando["led_exterior"] = False
-                    
-                if led_temp == "1":
-                    comando["led_temperatura"] = True
-                elif led_temp == "0":
-                    comando["led_temperatura"] = False
-                    
-                if mensaje:
-                    comando["mensaje"] = mensaje
-                    
-                if comando:
-                    enviar_comando(client, comando)
-                    print("✅ Comando personalizado enviado")
-                else:
-                    print("❌ No se especificaron cambios")
-                    
-            elif opcion == "6":
-                print("👋 Saliendo...")
-                break
-                
-            else:
-                print("❌ Opción no válida")
-                
-            # Pequeña pausa
-            time.sleep(1)
-            
-        except KeyboardInterrupt:
-            print("\n👋 Saliendo...")
-            break
-        except Exception as e:
-            print(f"❌ Error: {e}")
-    
-    # Limpiar
-    client.loop_stop()
-    client.disconnect()
-    print("✅ Cliente MQTT cerrado correctamente")
+            client.loop_stop()
+            client.disconnect()
+        except Exception:
+            pass
+
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
